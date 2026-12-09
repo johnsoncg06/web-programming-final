@@ -86,6 +86,18 @@ window.PLANS = {
   },
 };
 
+// 醫師展示帳號（與 Django 版 seed 相同：王醫師 / doctor123）。
+// 只存密碼的 SHA-256 雜湊，但驗證仍在瀏覽器裡進行，
+// 純前端無法真正保密，僅供課堂展示，不可用於真實病人資料。
+window.DOCTORS = [
+  {
+    username: '王醫師',
+    displayName: '王醫師',
+    passwordSha256: 'f348d5628621f3d8f59c8cabda0f8eb0aa7e0514a90be7571020b1336f26c113',
+    plans: ['ACNE01'],
+  },
+];
+
 window.PHOTO_AREAS = {
   forehead: '額頭',
   left_cheek: '左臉頰',

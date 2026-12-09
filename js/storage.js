@@ -6,6 +6,8 @@
   const STATE_KEY = 'acnetracker:v1';
   const DB_NAME = 'acnetracker';
   const STORE = 'photos';
+  const PATIENTS = 'patients';   // 醫師端匯入的病人備份
+  const DOCTOR_KEY = 'acnetracker:doctor-session';
   const MAX_SIDE = 2048;       // 照片最長邊，夠回診對比又不會太佔空間
   const JPEG_QUALITY = 0.95;
 
@@ -48,10 +50,15 @@
   function db() {
     if (!dbPromise) {
       dbPromise = new Promise((resolve, reject) => {
-        const req = indexedDB.open(DB_NAME, 1);
+        const req = indexedDB.open(DB_NAME, 2);
         req.onupgradeneeded = () => {
-          const store = req.result.createObjectStore(STORE, { keyPath: 'id' });
-          store.createIndex('date', 'date');
+          const d = req.result;
+          if (!d.objectStoreNames.contains(STORE)) {
+            d.createObjectStore(STORE, { keyPath: 'id' }).createIndex('date', 'date');
+          }
+          if (!d.objectStoreNames.contains(PATIENTS)) {
+            d.createObjectStore(PATIENTS, { keyPath: 'id' });
+          }
         };
         req.onsuccess = () => resolve(req.result);
         req.onerror = () => reject(req.error);
@@ -59,10 +66,11 @@
     }
     return dbPromise;
   }
-  function tx(mode, fn) {
+  function tx(mode, fn, storeName) {
+    const name = storeName || STORE;
     return db().then((d) => new Promise((resolve, reject) => {
-      const t = d.transaction(STORE, mode);
-      const store = t.objectStore(STORE);
+      const t = d.transaction(name, mode);
+      const store = t.objectStore(name);
       const result = fn(store);
       t.oncomplete = () => resolve(result && 'result' in result ? result.result : result);
       t.onerror = () => reject(t.error);
@@ -141,11 +149,11 @@
   }
 
   // ---------- 示範資料（展示用，對應 seed.py 的 14 天假資料） ----------
-  function loadDemo(plan) {
+  function makeDemoState(plan, nickname) {
     const state = emptyState();
     const end = today();
     const start = addDays(end, -13);
-    state.profile = { code: plan.code, nickname: '示範病人', joinedAt: start };
+    state.profile = { code: plan.code, nickname: nickname || '示範病人', joinedAt: start };
     const sleep = ['6', '6.5', '7', '7.5', '8'];
     const stress = ['低', '中', '高'];
     const food = ['早餐吐司、午餐便當', '有喝含糖飲料', '多吃蔬菜', '宵夜炸雞'];
@@ -160,12 +168,105 @@
       };
       if (i % 2 === 0) state.tracks[d].i3 = '是';
     }
+    // 示範的 Teach-back 作答（有對有錯）
+    state.quiz = [
+      { qid: 'q1', selected: 'B', correct: true, at: start + 'T12:00:00Z' },
+      { qid: 'q2', selected: 'A', correct: false, at: start + 'T12:01:00Z' },
+      { qid: 'q3', selected: 'B', correct: true, at: addDays(start, 3) + 'T12:00:00Z' },
+    ];
+    return state;
+  }
+  function loadDemo(plan) {
+    const state = makeDemoState(plan);
+    state.quiz = [];
     save(state);
+  }
+
+  // 產生一張示範用的「照片」（純色漸層 + 文字，不是真人臉部）
+  function demoPhotoBlob(label, hue) {
+    const c = document.createElement('canvas');
+    c.width = 600; c.height = 800;
+    const g = c.getContext('2d');
+    const grad = g.createLinearGradient(0, 0, 600, 800);
+    grad.addColorStop(0, `hsl(${hue},45%,82%)`);
+    grad.addColorStop(1, `hsl(${hue},40%,62%)`);
+    g.fillStyle = grad; g.fillRect(0, 0, 600, 800);
+    g.fillStyle = '#fff'; g.font = 'bold 44px sans-serif'; g.textAlign = 'center';
+    g.fillText('示範照片', 300, 380); g.font = '32px sans-serif'; g.fillText(label, 300, 440);
+    return new Promise((r) => c.toBlob(r, 'image/jpeg', 0.9));
+  }
+
+  // ---------- 醫師端 ----------
+  async function sha256(text) {
+    const buf = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(buf)).map((b) => b.toString(16).padStart(2, '0')).join('');
+  }
+  async function doctorLogin(username, password) {
+    const doc = (window.DOCTORS || []).find((d) => d.username === username.trim());
+    if (!doc) return null;
+    if ((await sha256(password)) !== doc.passwordSha256) return null;
+    const session = { username: doc.username, displayName: doc.displayName, plans: doc.plans };
+    sessionStorage.setItem(DOCTOR_KEY, JSON.stringify(session));
+    return session;
+  }
+  function doctorSession() {
+    try { return JSON.parse(sessionStorage.getItem(DOCTOR_KEY)); } catch (e) { return null; }
+  }
+  function doctorLogout() { sessionStorage.removeItem(DOCTOR_KEY); }
+
+  function newId() {
+    return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random();
+  }
+  function allPatients() {
+    return tx('readonly', (s) => s.getAll(), PATIENTS).then((list) =>
+      list.sort((a, b) => b.importedAt.localeCompare(a.importedAt)));
+  }
+  function getPatient(id) { return tx('readonly', (s) => s.get(id), PATIENTS); }
+  function putPatient(p) { return tx('readwrite', (s) => { s.put(p); }, PATIENTS); }
+  function deletePatient(id) { return tx('readwrite', (s) => { s.delete(id); }, PATIENTS); }
+
+  // 病人在「設定」匯出的備份檔 → 醫師端的一位病人
+  async function importPatient(data) {
+    if (!data || data.app !== 'acnetracker' || !data.state || !data.state.profile) {
+      throw new Error('這不是病人匯出的備份檔');
+    }
+    const photos = [];
+    for (const p of data.photos || []) {
+      photos.push({ id: p.id, date: p.date, area: p.area, note: p.note || '',
+        createdAt: p.createdAt, blob: await (await fetch(p.image)).blob() });
+    }
+    const patient = {
+      id: newId(),
+      nickname: data.state.profile.nickname,
+      code: data.state.profile.code,
+      exportedAt: data.exportedAt || '',
+      importedAt: new Date().toISOString(),
+      state: data.state,
+      photos,
+    };
+    await putPatient(patient);
+    return patient;
+  }
+  async function addDemoPatient(plan) {
+    const state = makeDemoState(plan, '示範病人（小明）');
+    const start = state.profile.joinedAt;
+    const photos = [];
+    const shots = [[start, 'forehead', 10], [start, 'chin', 20], [addDays(start, 12), 'forehead', 120], [addDays(start, 12), 'chin', 140]];
+    for (const [date, area, hue] of shots) {
+      photos.push({ id: newId(), date, area, note: '', createdAt: date + 'T08:00:00Z',
+        blob: await demoPhotoBlob(`${date} · ${window.PHOTO_AREAS[area]}`, hue) });
+    }
+    const patient = { id: newId(), nickname: state.profile.nickname, code: plan.code,
+      exportedAt: new Date().toISOString(), importedAt: new Date().toISOString(), state, photos };
+    await putPatient(patient);
+    return patient;
   }
 
   window.Store = {
     today, addDays, daysBetween, load, save,
     allPhotos, addPhoto, deletePhoto, processImage,
     exportAll, importAll, clearAll, loadDemo,
+    doctorLogin, doctorSession, doctorLogout,
+    allPatients, getPatient, deletePatient, importPatient, addDemoPatient,
   };
 })();

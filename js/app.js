@@ -48,9 +48,24 @@
     ['#/compare', '🔍', '對比'],
     ['#/settings', '⚙️', '設定'],
   ];
+  const DOCTOR_NAV = [
+    ['#/doctor', '👩‍⚕️', '病人清單'],
+    ['#/doctor/logout', '🚪', '登出'],
+  ];
   function renderNav() {
+    const raw = location.hash.replace(/^#\//, '');
+    if (raw.startsWith('doctor') && S.doctorSession()) {
+      const items = DOCTOR_NAV;
+      document.getElementById('top-links').innerHTML = items.map(([h, , t]) =>
+        `<a class="nav-link" href="${h}">${t}</a>`).join('');
+      const bottom = document.getElementById('bottom-nav');
+      bottom.style.display = '';
+      bottom.innerHTML = items.map(([h, i, t]) =>
+        `<a href="${h}" class="${h === '#/doctor' ? 'active' : ''}"><span class="icon">${i}</span>${t}</a>`).join('');
+      return;
+    }
     const joined = !!S.load().profile;
-    const cur = '#/' + (location.hash.replace(/^#\//, '').split('/')[0] || '');
+    const cur = '#/' + (raw.split('/')[0] || '');
     document.getElementById('top-links').innerHTML = joined
       ? NAV.map(([h, , t]) => `<a class="nav-link ${cur === h ? 'active' : ''}" href="${h}">${t}</a>`).join('')
       : '';
@@ -71,7 +86,7 @@
             <div class="mb-3">
               <label class="form-label" for="code">計畫代碼</label>
               <input class="form-control" id="code" placeholder="請輸入醫師提供的代碼" autocomplete="off" autocapitalize="characters" required>
-              <div class="form-text">展示用代碼：ACNE01</div>
+              <div class="form-text">展示用代碼：<a href="#" id="fill-code">ACNE01</a>（點一下自動填入）</div>
             </div>
             <div class="mb-3">
               <label class="form-label" for="nickname">暱稱</label>
@@ -82,7 +97,8 @@
           </form>
           <hr>
           <button class="btn btn-outline-secondary w-100" id="demo-btn">載入 14 天示範資料</button>
-          <p class="small text-muted mt-3 mb-0">🔒 所有紀錄與照片只存在這個瀏覽器裡，不會上傳到任何伺服器。</p>
+          <p class="small text-muted mt-3 mb-2">🔒 所有紀錄與照片只存在這個瀏覽器裡，不會上傳到任何伺服器。</p>
+          <p class="text-center mb-0"><a href="#/doctor/login">👩‍⚕️ 醫師登入</a></p>
         </div>
       </div></div>`;
 
@@ -98,6 +114,11 @@
       S.save(st);
       toast(`歡迎加入「${window.PLANS[code].name}」！`);
       go('#/today');
+    });
+    document.getElementById('fill-code').addEventListener('click', (e) => {
+      e.preventDefault();
+      document.getElementById('code').value = 'ACNE01';
+      document.getElementById('nickname').focus();
     });
     document.getElementById('demo-btn').addEventListener('click', () => {
       S.loadDemo(window.PLANS.ACNE01);
@@ -498,13 +519,197 @@
     });
   }
 
+  // ---------- 醫師端（展示版） ----------
+  function viewDoctorLogin() {
+    app.innerHTML = `
+      <div class="row justify-content-center"><div class="col-md-6">
+        <div class="card p-4">
+          <h2 class="text-center mb-2">👩‍⚕️ 醫師登入</h2>
+          <p class="text-center text-muted mb-4">查看病人回傳的追蹤紀錄</p>
+          <form id="doc-form">
+            <div class="mb-3">
+              <label class="form-label" for="doc-user">帳號</label>
+              <input class="form-control" id="doc-user" autocomplete="username" required>
+            </div>
+            <div class="mb-3">
+              <label class="form-label" for="doc-pass">密碼</label>
+              <input type="password" class="form-control" id="doc-pass" autocomplete="current-password" required>
+            </div>
+            <div class="text-danger small mb-2" id="doc-error"></div>
+            <button class="btn btn-brand w-100">登入</button>
+          </form>
+          <div class="alert alert-warning small mt-3 mb-2">
+            展示帳號：王醫師／doctor123<br>
+            純前端版的登入只在瀏覽器裡檢查，僅供課堂展示，請勿放入真實病人資料。
+          </div>
+          <p class="text-center mb-0"><a href="#/join">← 回病人首頁</a></p>
+        </div>
+      </div></div>`;
+    document.getElementById('doc-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const session = await S.doctorLogin(
+        document.getElementById('doc-user').value,
+        document.getElementById('doc-pass').value);
+      if (!session) {
+        document.getElementById('doc-error').textContent = '帳號或密碼錯誤。';
+        return;
+      }
+      toast(`${session.displayName}，歡迎回來！`);
+      go('#/doctor');
+    });
+  }
+
+  async function viewDoctorHome() {
+    const doc = S.doctorSession();
+    const patients = (await S.allPatients()).filter((x) => doc.plans.includes(x.code));
+    app.innerHTML = `
+      <h4>👩‍⚕️ ${esc(doc.displayName)}的病人</h4>
+      <p class="text-muted small">病人在「設定 → 匯出備份檔」後，把檔案傳給你（LINE、Email 都可以），再從這裡匯入。</p>
+      <div class="d-flex gap-2 mb-3">
+        <label class="btn btn-brand flex-fill mb-0">
+          匯入病人備份檔<input type="file" accept="application/json,.json" id="pt-file" hidden>
+        </label>
+        <button class="btn btn-outline-secondary flex-fill" id="pt-demo">加入示範病人</button>
+      </div>
+      ${patients.length ? patients.map((pt) => {
+        const plan = window.PLANS[pt.code];
+        const sm = buildSummary(pt.state, plan);
+        return `
+          <a class="card p-3 mb-2 text-decoration-none text-reset" href="#/doctor/patient/${pt.id}">
+            <div class="d-flex justify-content-between">
+              <strong>${esc(pt.nickname)}</strong>
+              <span class="badge ${sm.completion >= 70 ? 'bg-success' : sm.completion >= 40 ? 'bg-warning text-dark' : 'bg-danger'}">完成率 ${sm.completion}%</span>
+            </div>
+            <small class="text-muted">${esc(plan.name)} · 追蹤 ${sm.trackedDays} 天 · 照片 ${pt.photos.length} 張</small>
+            <small class="text-muted">資料匯出時間：${esc((pt.exportedAt || '').slice(0, 10) || '未知')}</small>
+          </a>`;
+      }).join('') : '<p class="text-muted">還沒有病人資料。可以先按「加入示範病人」看看效果。</p>'}`;
+
+    document.getElementById('pt-file').addEventListener('change', async (e) => {
+      const f = e.target.files[0];
+      if (!f) return;
+      try {
+        const data = JSON.parse(await f.text());
+        if (!doc.plans.includes(data.state && data.state.profile && data.state.profile.code)) {
+          throw new Error('這位病人不在你負責的計畫裡');
+        }
+        const pt = await S.importPatient(data);
+        toast(`已匯入「${pt.nickname}」`);
+        route();
+      } catch (err) {
+        toast(err.message || '匯入失敗', true);
+      }
+    });
+    document.getElementById('pt-demo').addEventListener('click', async () => {
+      await S.addDemoPatient(window.PLANS[doc.plans[0]]);
+      toast('已加入示範病人');
+      route();
+    });
+  }
+
+  async function viewDoctorPatient(id) {
+    const doc = S.doctorSession();
+    const pt = await S.getPatient(id);
+    if (!pt || !doc.plans.includes(pt.code)) { toast('找不到這位病人', true); go('#/doctor'); return; }
+    const plan = window.PLANS[pt.code];
+    const st = pt.state;
+    const sm = buildSummary(st, plan);
+    const today = S.today();
+    const dates = [];
+    for (let i = 0; i < Math.min(sm.trackedDays, 30); i++) dates.push(S.addDays(today, -i));
+    const latestQuiz = {};
+    st.quiz.forEach((a) => { latestQuiz[a.qid] = a; });
+    const allQ = plan.contents.flatMap((c) => c.questions.map((q) => ({ q, c })));
+
+    app.innerHTML = `
+      <a href="#/doctor" class="small">← 病人清單</a>
+      <h4 class="mt-2">${esc(pt.nickname)}</h4>
+      <p class="text-muted small">${esc(plan.name)} · 開始追蹤 ${esc(sm.start)} · 資料匯出 ${esc((pt.exportedAt || '').slice(0, 10))}</p>
+      <div class="row g-2 mb-3">
+        <div class="col-6 col-md-3"><div class="stat"><div class="num">${sm.completion}%</div><small>任務完成率（${sm.done}/${sm.expected}）</small></div></div>
+        <div class="col-6 col-md-3"><div class="stat"><div class="num">${sm.checkinDays}/${sm.trackedDays}</div><small>打卡天數 / 追蹤天數</small></div></div>
+        <div class="col-6 col-md-3"><div class="stat"><div class="num">${pt.photos.length}</div><small>照片數量</small></div></div>
+        <div class="col-6 col-md-3"><div class="stat"><div class="num">${sm.quizRate}%</div><small>答題正確率（${sm.correctQuiz}/${sm.totalQuiz}）</small></div></div>
+      </div>
+
+      <div class="card p-3 mb-3">
+        <h5>📅 每日紀錄（最近 ${dates.length} 天）</h5>
+        <div class="table-responsive">
+          <table class="table table-sm align-middle small mb-0">
+            <thead><tr><th>日期</th>${plan.tasks.map((t) => `<th>${esc(t.name)}</th>`).join('')}${plan.trackItems.map((it) => `<th>${esc(it.name)}</th>`).join('')}</tr></thead>
+            <tbody>${dates.map((d) => {
+              const c = st.checkins[d] || {};
+              const tr = st.tracks[d] || {};
+              return `<tr><td class="text-nowrap">${d.slice(5)}</td>${plan.tasks.map((t) => `<td>${c[t.id] ? '✅' : (st.checkins[d] ? '❌' : '—')}</td>`).join('')}${plan.trackItems.map((it) => `<td>${esc(tr[it.id] || '')}</td>`).join('')}</tr>`;
+            }).join('')}</tbody>
+          </table>
+        </div>
+        <p class="small text-muted mt-2 mb-0">✅ 完成　❌ 有打開但沒完成　— 當天沒有打卡</p>
+      </div>
+
+      <div class="card p-3 mb-3">
+        <h5>✏️ Teach-back 理解狀況</h5>
+        <ul class="list-unstyled mb-0 small">
+          ${allQ.map(({ q, c }) => {
+            const a = latestQuiz[q.id];
+            return `<li class="mb-2">${a ? (a.correct ? '✅' : '❌') : '⬜'} <strong>${esc(c.topic)}</strong>：${esc(q.prompt)}
+              ${a && !a.correct ? `<span class="text-danger">（選了 ${esc(a.selected)}，正確是 ${q.answer}）</span>` : ''}
+              ${!a ? '<span class="text-muted">（還沒作答）</span>' : ''}</li>`;
+          }).join('')}
+        </ul>
+      </div>
+
+      <div class="card p-3 mb-3">
+        <h5>📷 照片時間軸</h5>
+        ${pt.photos.length ? `<div class="row">${[...pt.photos].sort((a, b) => b.date.localeCompare(a.date)).map((x) => photoCard(x)).join('')}</div>`
+          : '<p class="text-muted mb-0">沒有照片。</p>'}
+      </div>
+      <button class="btn btn-outline-danger w-100 mb-3" id="pt-del">從這台裝置移除這位病人</button>`;
+
+    document.getElementById('pt-del').addEventListener('click', async () => {
+      if (!confirm(`確定要移除「${pt.nickname}」的資料嗎？`)) return;
+      await S.deletePatient(pt.id);
+      toast('已移除');
+      go('#/doctor');
+    });
+  }
+
+  async function routeDoctor(arg, arg2) {
+    if (arg === 'logout') {
+      S.doctorLogout();
+      toast('已登出');
+      go('#/doctor/login');
+      return;
+    }
+    if (!S.doctorSession()) {
+      if (arg !== 'login') { go('#/doctor/login'); return; }
+      viewDoctorLogin();
+      return;
+    }
+    if (arg === 'login') { go('#/doctor'); return; }
+    if (arg === 'patient') { await viewDoctorPatient(arg2); return; }
+    await viewDoctorHome();
+  }
+
   // ---------- 路由 ----------
   async function route() {
     objectUrls.forEach((u) => URL.revokeObjectURL(u));
     objectUrls = [];
     const raw = location.hash.replace(/^#\/?/, '');
     const [pathPart, query] = raw.split('?');
-    const [name, arg] = pathPart.split('/');
+    const [name, arg, arg2] = pathPart.split('/');
+
+    // 醫師端不需要先加入病人計畫
+    if (name === 'doctor') {
+      renderNav();
+      window.scrollTo(0, 0);
+      try { await routeDoctor(arg, arg2); } catch (err) {
+        console.error(err);
+        app.innerHTML = '<div class="alert alert-danger">頁面載入失敗，請重新整理。</div>';
+      }
+      renderNav();
+      return;
+    }
     const joined = !!S.load().profile && !!plan();
 
     if (!joined && name !== 'join') { go('#/join'); return; }
