@@ -1,0 +1,73 @@
+:root {
+  --brand: #5ba4a4;
+  --brand-dark: #3f8585;
+  --bg: #faf9f6;
+}
+
+body {
+  background: var(--bg);
+  padding-bottom: calc(72px + env(safe-area-inset-bottom));
+}
+
+@media (min-width: 768px) {
+  body { padding-bottom: 0; }
+}
+
+.topbar { background: var(--brand); }
+.topbar .navbar-brand,
+.topbar .nav-link { color: #fff !important; }
+.topbar .nav-link.active { text-decoration: underline; }
+
+.card { border-radius: 12px; border: none; box-shadow: 0 1px 4px rgba(0,0,0,.08); }
+
+.btn-brand { background: var(--brand); color: #fff; }
+.btn-brand:hover, .btn-brand:focus { background: var(--brand-dark); color: #fff; }
+
+.bottombar {
+  position: fixed; left: 0; right: 0; bottom: 0;
+  display: flex; background: #fff;
+  border-top: 1px solid #e5e5e5;
+  padding-bottom: env(safe-area-inset-bottom);
+  z-index: 1000;
+}
+.bottombar a {
+  flex: 1; text-align: center; padding: 8px 0 6px;
+  color: #666; text-decoration: none; font-size: 12px;
+}
+.bottombar a .icon { display: block; font-size: 20px; line-height: 1.2; }
+.bottombar a.active { color: var(--brand-dark); font-weight: 600; }
+
+.task-row {
+  display: flex; align-items: center; gap: 12px;
+  padding: 12px; border-radius: 10px; background: #f4f8f8;
+  margin-bottom: 8px; cursor: pointer;
+}
+.task-row input { width: 1.4em; height: 1.4em; }
+.task-row.done { background: #e3f2ec; }
+
+.stat { background: #f4f8f8; border-radius: 10px; padding: 14px 8px; text-align: center; height: 100%; }
+.stat .num { font-size: 1.6rem; font-weight: 700; color: var(--brand-dark); }
+.stat small { color: #666; }
+
+.photo-thumb { width: 100%; aspect-ratio: 3 / 4; object-fit: cover; border-radius: 8px; background: #eee; }
+
+.toast-area {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 1100; width: min(92vw, 420px);
+}
+@media (min-width: 768px) { .toast-area { bottom: 24px; } }
+.toast-msg {
+  background: #333; color: #fff; padding: 10px 14px; border-radius: 10px;
+  margin-top: 8px; font-size: 14px; box-shadow: 0 2px 8px rgba(0,0,0,.2);
+}
+.toast-msg.error { background: #b23b3b; }
+
+.source { font-size: 12px; color: #888; }
+.body-text { white-space: pre-line; }
+
+.option-label {
+  display: block; padding: 10px 12px; border: 1px solid #ddd; border-radius: 10px;
+  margin-bottom: 8px; cursor: pointer;
+}
+.option-label input { margin-right: 8px; }
